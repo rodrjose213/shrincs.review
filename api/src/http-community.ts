@@ -129,8 +129,8 @@ export const api = HttpApi.make("CommunityApi").add(
 
 const invalidFollowUpsQuery = (reason: string) => Effect.fail({ error: "invalid-input", reason } as const);
 
-/** Same record-ID shape as the MCP `target` argument. */
-const TARGET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
+/** A record or graph node ID, up to 126 characters: the longest target a question may name (questions.ts TARGET_RE). */
+const TARGET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,125}$/;
 
 /** Optional `target` filter (a record or graph node ID); absent or empty keeps the full list. */
 function parseTarget(query: URLSearchParams) {
