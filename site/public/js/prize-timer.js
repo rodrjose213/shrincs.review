@@ -13,16 +13,24 @@
 
   // Prize weeks end on Tuesday at 9:00 AM New York time, so a week is 167 or 169 hours across a DST change. Step
   // whole weeks in New York wall time, as the server does (site/src/lib/prizes.ts), not fixed 168-hour blocks.
-  const NY = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-  });
+  // A browser without time zone data throws on America/New_York: fall back to fixed 168-hour weeks (at worst an hour
+  // off across a DST change) rather than leave the countdown frozen.
+  let NY = null;
+  try {
+    NY = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    });
+  } catch {
+    NY = null;
+  }
   function wallUtc(ms) {
     const m = {};
     for (const p of NY.formatToParts(new Date(ms))) if (p.type !== "literal") m[p.type] = Number(p.value);
     return Date.UTC(m.year, m.month - 1, m.day, m.hour, m.minute, m.second);
   }
   function nextWeek(ms) {
+    if (!NY) return ms + 7 * 24 * 3_600_000;
     const target = wallUtc(ms) + 7 * 24 * 3_600_000;
     let guess = ms + 7 * 24 * 3_600_000;
     for (let i = 0; i < 2; i++) guess += target - wallUtc(guess);
