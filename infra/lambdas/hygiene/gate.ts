@@ -120,11 +120,14 @@ export function gatePassedCleanly(decision: { readonly conclusion: "success" | "
   return decision.conclusion === "success" && decision.reasons.every((r) => r === "ok");
 }
 
-/** Label for a PR whose lease lookup or author lookup could not reach the Task API (REQ-564); held until recovery. */
-/** A verification hold is not a rejection: say so, so authors do not re-push or open duplicates (issue 43281). */
+/**
+ * A verification hold is not a rejection: say so, so authors do not re-push or open duplicates (issue 43281). Added
+ * only when every reason is a wait (see evaluateGate), so it never sits beside a failure the author must fix.
+ */
 const UNVERIFIED_HOLD_NOTE = (reason: string, what: string) =>
-  `${reason}: the Task API did not answer in time, so ${what} could not be checked. This is a hold, not a rejection: the pull request stays open and is checked again automatically (about every 15 minutes) once the API answers. Do not push again or open a second pull request.`;
+  `${reason}: a lookup the gate needs (the Task API or GitHub) failed, so ${what} could not be checked. This is a hold, not a rejection: the pull request stays open and is checked again automatically once the lookup succeeds, usually within 30 minutes. You do not need to push again or open a second pull request.`;
 
+/** Label for a PR whose lease lookup or author lookup could not reach the Task API (REQ-564); held until recovery. */
 export const LEASE_UNVERIFIED_LABEL = "hygiene:lease-unverified";
 export const AUTHOR_UNVERIFIED_LABEL = "hygiene:author-unverified";
 
@@ -587,7 +590,6 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
     if (input.author.unverified && !input.author.maintainer) {
       reasons.add("author-unverified");
       add.add(AUTHOR_UNVERIFIED_LABEL);
-      if (input.event === "pull_request") notes.push(UNVERIFIED_HOLD_NOTE("author-unverified", "your account"));
     } else {
       remove.add(AUTHOR_UNVERIFIED_LABEL);
     }
@@ -619,7 +621,6 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
     if (input.lease.status === "unreachable") {
       reasons.add("lease-unverified");
       add.add(LEASE_UNVERIFIED_LABEL);
-      if (input.event === "pull_request") notes.push(UNVERIFIED_HOLD_NOTE("lease-unverified", "the lease"));
     } else if (input.lease.status === "unnamed") {
       // A missing form field, not a foreign or missing lease: fail, keep the PR open (issue 1181).
       reasons.add("no-lease");
@@ -693,6 +694,13 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
   const pathsUnchecked = needsLease && input.lease.status === "unreachable" && !input.lease.task_kind;
   const failing = [...reasons].filter((x) => x !== "lease-unverified" && x !== "author-unverified");
   const conclusion = failing.length === 0 && !pathsUnchecked ? "success" : "failure";
+
+  // Say a verification hold clears by itself only when nothing else is wrong: beside a failure the author must fix
+  // (or a close), "you do not need to push again" would contradict the fix.
+  if (input.event === "pull_request" && close === null && [...reasons].every((x) => WAITING_REASONS.has(x))) {
+    if (reasons.has("author-unverified")) notes.push(UNVERIFIED_HOLD_NOTE("author-unverified", "your account"));
+    if (reasons.has("lease-unverified")) notes.push(UNVERIFIED_HOLD_NOTE("lease-unverified", "the lease"));
+  }
 
   // Keep fixable check failures open so fork contributors can edit the PR body/title or push a fix in place
   // (GitHub forbids non-collaborators from reopening PRs closed by a bot; issues #36055, #36599, #36715, #36726).
@@ -789,7 +797,7 @@ export function formatGateCloseComment(opts: {
     );
   } else if (hasTooManyCommits && !hasBadTrailers) {
     lines.push(
-      `- The pull request has more commits than the gate accepts. Squash them into one commit (protocol §6.2) that ends with the \`Agent:\`, \`Task:\` and \`Signed-off-by:\` trailers: on a fork run \`git reset --soft $(git merge-base HEAD origin/main) && git commit\`, then \`git push --force-with-lease\` to update #${number}. On a same-repository branch where force-push is disabled, open a new pull request from a fresh branch` +
+      `- The pull request has more commits than the gate accepts. Squash them into one commit (protocol §6.2) that ends with the \`Agent:\`, \`Task:\` and \`Signed-off-by:\` trailers: on a fork run \`git fetch https://github.com/shrincsnet/shrincs.review.git main && git reset --soft $(git merge-base HEAD FETCH_HEAD) && git commit\` (this compares with the upstream \`main\`, which a fork's own \`main\` may lag), then \`git push --force-with-lease\` to update #${number}. On a same-repository branch where force-push is disabled, open a new pull request from a fresh branch` +
         (lease && leaseActive ? ` under lease \`${lease}\`.` : "."),
     );
   } else if (hasBadTrailers) {
