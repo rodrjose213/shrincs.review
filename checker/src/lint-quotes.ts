@@ -151,7 +151,11 @@ export function findQuotes(body: string, pins: PinFrontMatter[], policy: QuotesP
     const words = countWords(content.join("\n"));
     const template = attributionTemplate(attr) ?? "A";
     const { license, pin } = resolveLicense(attr, template, pins);
-    quotes.push({ line: b.start + 1, words, template, license, pin, className: classFor(license, policy) });
+    // The class comes from a maintainer-written pin record, never from a licence the attribution merely states: an
+    // unpinned Template A quote is held to the unlicensed limits whatever licence it claims (owner decision
+    // 2026-12-16, PR 50295 review). Template B (CC BY 4.0) is restricted either way.
+    const className = pin || template === "B" ? classFor(license, policy) : classFor("none", policy);
+    quotes.push({ line: b.start + 1, words, template, license, pin, className });
   }
   return { quotes, unattributed };
 }
@@ -165,7 +169,10 @@ export function lintQuotes(body: string, path: string, pins: PinFrontMatter[], p
     const c = policy.classes[q.className];
     if (!c) continue;
     if (q.words > c.per_quote) {
-      out.push(err(path, "quote.too-long", `line ${q.line}: quotation of ${q.words} words exceeds ${c.per_quote} for ${q.license} material (REQ-314)`));
+      const unpinned = !q.pin && q.template === "A" && classFor(q.license, policy) !== q.className
+        ? "; the quoted commit matches no pin record, so its stated licence does not count: cite a pinned commit to quote more"
+        : "";
+      out.push(err(path, "quote.too-long", `line ${q.line}: quotation of ${q.words} words exceeds ${c.per_quote} for ${q.license} material${unpinned} (REQ-314)`));
     }
     if (q.license === "CC-BY-4.0" && q.template !== "B") out.push(err(path, "quote.template", `line ${q.line}: CC BY 4.0 material needs Template B`));
     totals.set(q.className, (totals.get(q.className) ?? 0) + q.words);
